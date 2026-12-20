@@ -4,6 +4,8 @@ CLI, который сопоставляет файл заявок на дисп
 `dispute_verdicts_<YYYYMMDD_HHMMSS>.xlsx` (листы `Verdicts`, `Linked_Transactions`, `Run_Info`)
 с вердиктом `AUTO` / `MANUAL` и кодами причин по каждой строке.
 
+Требования: [docs/spec.md](docs/spec.md).
+
 ## Запуск
 
 ```bash
