@@ -1,4 +1,4 @@
-# Пороги для выбора REFUND_RECOMMENDED / EVIDENCE_REQUIRED (строго «меньше»).
+# Пороги (подтверждены: 100 в каждой валюте) для выбора REFUND_RECOMMENDED / EVIDENCE_REQUIRED (строго «меньше»).
 # Если секция задана, она заменяет дефолты целиком; валюта без порога -> EVIDENCE_REQUIRED.
 rules_version: "1.0"
 refund_threshold:

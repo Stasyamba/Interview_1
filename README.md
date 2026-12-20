@@ -23,17 +23,80 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Тесты
 
 ```bash
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest          # всё
+.venv/bin/python -m pytest -v tests/spec        # соответствие спеке, кейсы названы её формулировками
+.venv/bin/python -m pytest -v tests/decision/test_assessment.py   # один модуль
 ```
 
-`tests/test_control.py` прогоняет контрольный пример из спецификации на `Fraud_Complaints.xlsx` /
-`PSP_Transactions.xlsx` (7 AUTO / 93 MANUAL, 25 REFUND_RECOMMENDED / 58 EVIDENCE_REQUIRED, 20 строк
-таблицы — вердикт, коды и связанные транзакции) плюс несколько точечных кейсов.
+Два слоя, у каждого теста видно, что он проверяет:
+
+**`tests/spec/` — требования, прочитанные прямо из `docs/spec.md`.** Поменяли спеку — тест упадёт, пока код не догонит.
+
+| Тест | Раздел спеки |
+|---|---|
+| `test_control_example.py` | «Контрольный пример»: итоги и каждая строка таблицы |
+| `test_spec_conformance.py` | таблицы колонок входных файлов, «Справочник причин» (коды, влияние, тексты), таблицы этапов 2, 3.3, 5, колонки листа `Verdicts`, `link_role`, `match_method`, «Параметры» |
+
+**`tests/<модуль>/` — по файлу на модуль кода; в шапке файла и класса — пункт спеки.**
+
+| Тест | Модуль | Раздел спеки |
+|---|---|---|
+| `decision/test_processor.py` | `decision/processor.py` | «Общие правила обработки»: порядок, ранний выход, «более ранняя заявка» |
+| `decision/test_validation.py` | `decision/validation.py` | «Этап 1. Валидация строки» |
+| `decision/test_dedup.py` | `decision/dedup.py` | «Этап 2. Дедупликация» |
+| `decision/test_matching.py` | `decision/matching.py` | «Этап 3»: классы 3.1 / 3.2 / 3.3 + «Сравнение значений» |
+| `decision/test_repeat.py` | `decision/repeat.py` | «Этап 4. Повтор» |
+| `decision/test_assessment.py` | `decision/assessment.py` | «Этап 5»: таблица проверок построчно, вердикт, основной поток |
+| `domain/test_parsing.py` | `domain/parsing.py` | «Сравнение значений», форматы колонок |
+| `adapters/test_complaints_xlsx.py` | `adapters/complaints_xlsx.py` | «Входные данные: файл заявок», «Ошибки уровня файла» |
+| `adapters/test_transactions_xlsx.py` | `adapters/transactions_xlsx.py` | «Входные данные: файл транзакций», контракт `TransactionRepository` |
+| `adapters/test_report_xlsx.py` | `adapters/report_xlsx.py` | «Выходные данные: файл результата» |
+| `adapters/test_config_yaml.py` | `adapters/config_yaml.py` | «Параметры и допущения» |
+| `adapters/test_cli.py` | `cli.py` | «Ошибки уровня файла»: список ошибок, код выхода 2 |
+
+Сборщики данных — `tests/builders.py`: заявка и транзакция по умолчанию согласованы, тест меняет только
+проверяемые поля.
 
 ## Устройство
 
-- `dispute/engine.py` — нормализация, модели и движок правил (этапы 1–5), без зависимости от xlsx.
-- `dispute/cli.py` — чтение xlsx, ошибки уровня файла, YAML-конфиг, запись результата, CLI.
+Читать сверху вниз: `decision/processor.py` → модули этапов → домен.
+
+```
+dispute/
+  cli.py                 # аргументы, сборка адаптеров, коды выхода
+  app.py                 # сценарий: источник заявок + база транзакций → processor → результат
+  ports.py               # контракты: ComplaintSource, TransactionRepository, ResultSink, InputFileError
+  decision/              # модуль принятия решений: этап = чистая функция → Decision | вход следующего этапа
+    processor.py         # общая логика: порядок обработки, 5 этапов, ранний выход
+    validation.py        # этап 1: RawRow → Decision | ValidComplaint
+    dedup.py             # этап 2: ValidComplaint → Decision | ValidComplaint
+    matching.py          # этап 3: ValidComplaint → Decision | Match   (ID → ARN → атрибуты)
+    repeat.py            # этап 4: Match → Decision | Match
+    assessment.py        # этап 5: Match → Decision
+    earlier.py           # что этапы 2 и 4 видят о более ранних заявках (только чтение)
+  domain/                # без I/O, все типы неизменяемые (frozen dataclass, tuple, MappingProxyType)
+    complaint.py         # ValidComplaint | InvalidComplaint, разбор строки заявки
+    transaction.py       # ValidTransaction | CorruptTransaction, разбор строки транзакции
+    model.py             # Decision, Match | Unmatched, Related | Unrelated, Link
+    rows.py              # RawRow, TxnRef (ссылка на транзакцию по ID или ARN)
+    reasons.py           # справочник 22 кодов, Finding (код + параметры текста)
+    parsing.py           # разбор значений: результат нужного типа или InvalidValue
+    settings.py          # пороги по валютам, версия правил
+  adapters/
+    complaints_xlsx.py   # входной файл заявок
+    transactions_xlsx.py # база транзакций: выгрузка xlsx, индексы в памяти
+    report_xlsx.py       # файл результата
+    config_yaml.py       # YAML → Settings
+    xlsx_sheet.py        # общее чтение листа
+```
+
+- Правила (`decision/`, `domain/`) не знают про xlsx. База транзакций доступна только через
+  `TransactionRepository.lookup(TxnRef)` и `find_by_card_merchant(card, merchant)` — адаптер к реальной БД
+  реализует эти два запроса, правила не меняются.
+- `None` в контрактах нет: после этапа 1 все обязательные поля заявки заполнены по типу; необязательные
+  ссылки на транзакцию — кортеж `TxnRef`; «нет сопоставления / нет связи» — `Unmatched` / `Unrelated`.
+
+Требуется Python ≥ 3.13.
 
 ## Решения там, где спецификация молчит
 
@@ -45,6 +108,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - Дубль получает `match_method = NONE` и связанные транзакции первой строки (с их ролями).
 - Повтор (`REPEAT_FOR_TRANSACTION`) сохраняет свой `match_method` и поля транзакции — сопоставление однозначно.
 - Порядок связанных транзакций: по этапу привязки (ID → ARN → …), внутри одной роли — по `transaction_id`.
-- Если в файле транзакций строка с неверным форматом, суммы, которые не удалось разобрать, пропускают
-  проверки сумм, но дают `TXN_DATA_INCONSISTENT`.
+- Транзакция с ошибкой формата (`CorruptTransaction`) остаётся в поиске по ID, ARN и как кандидат,
+  но не может быть точным совпадением по атрибутам. Сопоставленная с ней заявка получает только
+  `TXN_DATA_INCONSISTENT` со списком полей — остальные проверки этапа 5 на неё не выполняются.
 - Заголовки колонок сравниваются без учёта регистра и пробелов по краям; необязательные колонки могут отсутствовать.
