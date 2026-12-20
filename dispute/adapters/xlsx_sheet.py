@@ -6,15 +6,15 @@ from pathlib import Path
 
 import openpyxl
 
-from ..domain.model import RawRow
+from ..domain.rows import RawRow
 from ..ports import InputFileError
 
 
 @dataclass(frozen=True)
 class Sheet:
     name: str
-    header: list[str]
-    rows: list[RawRow]
+    header: tuple[str, ...]
+    rows: tuple[RawRow, ...]
 
 
 def read_first_sheet(path: Path, required_columns: list[str]) -> Sheet:
@@ -26,12 +26,12 @@ def read_first_sheet(path: Path, required_columns: list[str]) -> Sheet:
         raise InputFileError([f"{path.name}: файл не читается ({e})"]) from e
     try:
         rows = wb.worksheets[0].iter_rows(values_only=True)
-        header = [_column_name(h) for h in next(rows, None) or ()]
+        header = tuple(_column_name(h) for h in next(rows, None) or ())
         missing = [c for c in required_columns if c not in header]
         if missing:
             raise InputFileError([f"{path.name}: нет обязательных колонок: {', '.join(missing)}"])
-        data = [RawRow(i, {h: v for h, v in zip(header, values) if h})
-                for i, values in enumerate(rows, start=2) if not _is_blank(values)]
+        data = tuple(RawRow.of(i, {h: v for h, v in zip(header, values) if h})
+                     for i, values in enumerate(rows, start=2) if not _is_blank(values))
     finally:
         wb.close()
     return Sheet(path.name, header, data)

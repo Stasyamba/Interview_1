@@ -1,7 +1,12 @@
 """Справочник причин (спека: «Справочник причин»): код → влияние на вердикт и текст для оператора."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
+from typing import Mapping
+
+from .parsing import fmt
 
 
 class Impact(StrEnum):
@@ -35,7 +40,7 @@ class Code(StrEnum):
     EVIDENCE_REQUIRED = "EVIDENCE_REQUIRED"
 
 
-CATALOG: dict[Code, tuple[Impact, str]] = {
+CATALOG: Mapping[Code, tuple[Impact, str]] = MappingProxyType({
     Code.INVALID_INPUT: (Impact.MANUAL, "Не заполнены или неверны поля: {fields}"),
     Code.DUPLICATE_MESSAGE: (Impact.AUTO, "Копия заявки {complaint_id} из строки {row}"),
     Code.COMPLAINT_ID_CONFLICT: (Impact.MANUAL, "Заявка с этим номером уже была в строке {row}, отличаются поля: {fields}"),
@@ -59,12 +64,23 @@ CATALOG: dict[Code, tuple[Impact, str]] = {
     Code.REFUND_RECOMMENDED: (Impact.MANUAL, "Сумма {disputed_amount} ниже порога {threshold}: рекомендуется рефанд"),
     Code.EVIDENCE_REQUIRED: (Impact.MANUAL, "Сумма {disputed_amount} не ниже порога {threshold}: "
                                             "для оспаривания нужны доказательства от мерчанта"),
-}
+})
 
 
-def impact(code: Code) -> Impact:
-    return CATALOG[code][0]
+@dataclass(frozen=True)
+class Finding:
+    """Сработавший код и значения для подстановки в текст."""
+    code: Code
+    params: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
 
+    @classmethod
+    def of(cls, code: Code, **params) -> Finding:
+        return cls(code, MappingProxyType(params))
 
-def render(code: Code, params: dict) -> str:
-    return CATALOG[code][1].format(**params)
+    @property
+    def impact(self) -> Impact:
+        return CATALOG[self.code][0]
+
+    @property
+    def text(self) -> str:
+        return CATALOG[self.code][1].format(**{k: fmt(v) for k, v in self.params.items()})

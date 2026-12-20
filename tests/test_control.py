@@ -38,7 +38,7 @@ CONTROL = {
 @pytest.fixture(scope="module")
 def run(tmp_path_factory):
     path, report = run_files(ROOT / "Fraud_Complaints.xlsx", ROOT / "PSP_Transactions.xlsx",
-                             tmp_path_factory.mktemp("out"), run_time=datetime(2026, 12, 18, 12, 0, 0))
+                             tmp_path_factory.mktemp("out"), None, datetime(2026, 12, 18, 12, 0, 0))
     return path, report.decisions
 
 
@@ -53,8 +53,8 @@ def test_totals(run):
 
 def test_control_rows(run):
     _, decisions = run
-    got = {(d.complaint.complaint_id, d.complaint.row):
-           (d.verdict, d.codes, [link.transaction.id for link in d.links]) for d in decisions}
+    got = {(d.source.values["complaint_id"], d.source.row):
+           (d.verdict, d.codes, [link.transaction.label for link in d.links]) for d in decisions}
     for key, expected in CONTROL.items():
         assert got[key] == expected, key
 
@@ -62,10 +62,10 @@ def test_control_rows(run):
 def test_rest_is_main_flow_by_transaction_id(run):
     _, decisions = run
     for d in decisions:
-        if (d.complaint.complaint_id, d.complaint.row) in CONTROL:
+        if (d.source.values["complaint_id"], d.source.row) in CONTROL:
             continue
-        assert d.match_method == "TRANSACTION_ID", d.complaint.row
-        assert d.codes in (["REFUND_RECOMMENDED"], ["EVIDENCE_REQUIRED"]), d.complaint.row
+        assert d.match.method == "TRANSACTION_ID", d.source.row
+        assert d.codes in (["REFUND_RECOMMENDED"], ["EVIDENCE_REQUIRED"]), d.source.row
 
 
 def test_output_file(run):

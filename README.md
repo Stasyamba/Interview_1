@@ -40,18 +40,22 @@ dispute/
   cli.py                 # аргументы, сборка адаптеров, коды выхода
   app.py                 # сценарий: источник заявок + база транзакций → processor → результат
   ports.py               # контракты: ComplaintSource, TransactionRepository, ResultSink, InputFileError
-  decision/              # модуль принятия решений
+  decision/              # модуль принятия решений: этап = чистая функция → Decision | вход следующего этапа
     processor.py         # общая логика: порядок обработки, 5 этапов, ранний выход
-    validation.py        # этап 1
-    dedup.py             # этап 2
-    matching.py          # этап 3: ID → ARN → атрибуты
-    repeat.py            # этап 4
-    assessment.py        # этап 5: проверки, основной поток по порогу
-  domain/                # без I/O
-    model.py             # Complaint, Transaction, Decision, enum'ы, формат входных колонок
-    reasons.py           # справочник 22 кодов: влияние на вердикт + текст
-    normalize.py         # сравнение значений: строки, даты, суммы
-    settings.py          # пороги, версия правил
+    validation.py        # этап 1: RawRow → Decision | ValidComplaint
+    dedup.py             # этап 2: ValidComplaint → Decision | ValidComplaint
+    matching.py          # этап 3: ValidComplaint → Decision | Match   (ID → ARN → атрибуты)
+    repeat.py            # этап 4: Match → Decision | Match
+    assessment.py        # этап 5: Match → Decision
+    earlier.py           # что этапы 2 и 4 видят о более ранних заявках (только чтение)
+  domain/                # без I/O, все типы неизменяемые (frozen dataclass, tuple, MappingProxyType)
+    complaint.py         # ValidComplaint | InvalidComplaint, разбор строки заявки
+    transaction.py       # ValidTransaction | CorruptTransaction, разбор строки транзакции
+    model.py             # Decision, Match | Unmatched, Related | Unrelated, Link
+    rows.py              # RawRow, TxnRef (ссылка на транзакцию по ID или ARN)
+    reasons.py           # справочник 22 кодов, Finding (код + параметры текста)
+    parsing.py           # разбор значений: результат нужного типа или InvalidValue
+    settings.py          # пороги по валютам, версия правил
   adapters/
     complaints_xlsx.py   # входной файл заявок
     transactions_xlsx.py # база транзакций: выгрузка xlsx, индексы в памяти
@@ -60,9 +64,13 @@ dispute/
     xlsx_sheet.py        # общее чтение листа
 ```
 
-Правила (`decision/`, `domain/`) не знают про xlsx. База транзакций доступна только через
-`TransactionRepository` (`get_by_id`, `find_by_arn`, `find_by_card_merchant`) — адаптер к реальной БД
-реализует эти три запроса, правила не меняются.
+- Правила (`decision/`, `domain/`) не знают про xlsx. База транзакций доступна только через
+  `TransactionRepository.lookup(TxnRef)` и `find_by_card_merchant(card, merchant)` — адаптер к реальной БД
+  реализует эти два запроса, правила не меняются.
+- `None` в контрактах нет: после этапа 1 все обязательные поля заявки заполнены по типу; необязательные
+  ссылки на транзакцию — кортеж `TxnRef`; «нет сопоставления / нет связи» — `Unmatched` / `Unrelated`.
+
+Требуется Python ≥ 3.13.
 
 ## Решения там, где спецификация молчит
 
@@ -74,6 +82,7 @@ dispute/
 - Дубль получает `match_method = NONE` и связанные транзакции первой строки (с их ролями).
 - Повтор (`REPEAT_FOR_TRANSACTION`) сохраняет свой `match_method` и поля транзакции — сопоставление однозначно.
 - Порядок связанных транзакций: по этапу привязки (ID → ARN → …), внутри одной роли — по `transaction_id`.
-- Если в файле транзакций строка с неверным форматом, суммы, которые не удалось разобрать, пропускают
-  проверки сумм, но дают `TXN_DATA_INCONSISTENT`.
+- Транзакция с ошибкой формата (`CorruptTransaction`) остаётся в поиске по ID, ARN и как кандидат,
+  но не может быть точным совпадением по атрибутам. Сопоставленная с ней заявка получает только
+  `TXN_DATA_INCONSISTENT` со списком полей — остальные проверки этапа 5 на неё не выполняются.
 - Заголовки колонок сравниваются без учёта регистра и пробелов по краям; необязательные колонки могут отсутствовать.

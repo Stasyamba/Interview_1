@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
 from openpyxl.styles import Alignment, Font
 
-from ..domain.model import Decision, MatchMethod
+from ..domain.model import Decision, Match, Related, Unmatched, Unrelated
 from ..domain.reasons import Code
 from ..ports import RunReport
 
@@ -44,24 +45,41 @@ class ReportXlsx:
         return path
 
 
-def _verdicts_sheet(ws, decisions: list[Decision]) -> None:
+def _verdicts_sheet(ws, decisions: tuple[Decision, ...]) -> None:
     ws.title = "Verdicts"
     ws.append(VERDICT_COLUMNS)
     for d in decisions:
-        c = d.complaint
-        matched = d.transaction if d.match_method != MatchMethod.NONE else None
         ws.append([
-            c.row, *[c.raw.get(k) for k in COMPLAINT_FIELDS],
-            d.verdict.value, "; ".join(d.codes), "\n".join(d.texts), d.match_method.value,
-            "; ".join(link.transaction.id or f"row {link.transaction.row}" for link in d.links) or None,
-            d.related.complaint_id if d.related else None,
-            d.related.row if d.related else None,
-            *([matched.raw.get(k) for k in TXN_FIELDS] if matched else [None] * len(TXN_FIELDS)),
-            float(d.threshold) if d.threshold is not None else None,
+            d.source.row, *[d.source.values.get(k) for k in COMPLAINT_FIELDS],
+            d.verdict.value, "; ".join(d.codes), "\n".join(d.texts), d.match.method.value,
+            "; ".join(link.transaction.label for link in d.links) or None,
+            *_related_columns(d.related),
+            *_transaction_columns(d.match),
+            _applied_threshold(d),
         ])
     text_col = VERDICT_COLUMNS.index("reason_text") + 1
     for (cell,) in ws.iter_rows(min_row=2, min_col=text_col, max_col=text_col):
         cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+
+def _related_columns(related: Related | Unrelated) -> list:
+    if isinstance(related, Related):
+        return [related.complaint_id, related.row]
+    return [None, None]
+
+
+def _transaction_columns(match: Match | Unmatched) -> list:
+    """Поля транзакции — только при однозначном сопоставлении."""
+    if isinstance(match, Match):
+        return [match.transaction.source.values.get(k) for k in TXN_FIELDS]
+    return [None] * len(TXN_FIELDS)
+
+
+def _applied_threshold(d: Decision):
+    for f in d.findings:
+        if f.code in (Code.REFUND_RECOMMENDED, Code.EVIDENCE_REQUIRED) and isinstance(f.params["threshold"], Decimal):
+            return float(f.params["threshold"])
+    return None
 
 
 def _links_sheet(ws, report: RunReport) -> None:
@@ -69,8 +87,8 @@ def _links_sheet(ws, report: RunReport) -> None:
     ws.append(["source_row", "complaint_id", "link_role", *columns])
     for d in report.decisions:
         for link in d.links:
-            ws.append([d.complaint.row, d.complaint.raw.get("complaint_id"), link.role.value,
-                       *[link.transaction.raw.get(k) for k in columns]])
+            ws.append([d.source.row, d.source.values.get("complaint_id"), link.role.value,
+                       *[link.transaction.source.values.get(k) for k in columns]])
 
 
 def _run_info_sheet(ws, report: RunReport) -> None:

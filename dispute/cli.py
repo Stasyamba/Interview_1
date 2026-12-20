@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,24 +16,26 @@ from .adapters.transactions_xlsx import load_transactions_xlsx
 from .ports import InputFileError, RunReport
 
 
-def run_files(complaints: Path, transactions: Path, out_dir: Path, config: Path | None = None,
-              run_time: datetime | None = None) -> tuple[Path, RunReport]:
+def run_files(complaints: Path, transactions: Path, out_dir: Path, config: Path | None,
+              run_time: datetime) -> tuple[Path, RunReport]:
     """Открывает оба файла, собирая ошибки уровня файла по обоим, и запускает обработку."""
-    errors: list[str] = []
-    source = repo = None
-    try:
-        source = ComplaintsXlsx(complaints)
-    except InputFileError as e:
-        errors += e.errors
-    try:
-        repo = load_transactions_xlsx(transactions)
-    except InputFileError as e:
-        errors += e.errors
+    source = _open(ComplaintsXlsx, complaints)
+    repo = _open(load_transactions_xlsx, transactions)
+    errors = [e for opened in (source, repo) if isinstance(opened, InputFileError) for e in opened.errors]
     if errors:
         raise InputFileError(errors)
-
-    run_time = run_time or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     return app.run(source, repo, ReportXlsx(out_dir), load_settings(config), run_time)
+
+
+def _open[T](factory: Callable[[Path], T], path: Path) -> T | InputFileError:
+    try:
+        return factory(path)
+    except InputFileError as e:
+        return e
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", type=Path, help="YAML с refund_threshold и rules_version")
     a = p.parse_args(argv)
     try:
-        path, report = run_files(a.complaints, a.transactions, a.out_dir, a.config)
+        path, report = run_files(a.complaints, a.transactions, a.out_dir, a.config, now_utc())
     except InputFileError as e:
         print("Ошибки входных файлов, результат не сформирован:", file=sys.stderr)
         for err in e.errors:

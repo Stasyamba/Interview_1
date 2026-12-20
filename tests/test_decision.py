@@ -1,10 +1,13 @@
 """Модуль решений по этапам — без файлов, на InMemoryTransactions."""
 from decimal import Decimal
 
+from types import MappingProxyType
+
 from dispute.adapters.transactions_xlsx import InMemoryTransactions
 from dispute.decision.processor import process
-from dispute.domain.model import Complaint, RawRow, Transaction
+from dispute.domain.rows import RawRow
 from dispute.domain.settings import Settings
+from dispute.domain.transaction import CorruptTransaction, parse_transaction
 
 
 def complaint(row=2, **kw):
@@ -12,7 +15,7 @@ def complaint(row=2, **kw):
                   purchase_date_utc="2026-09-30", merchant_name="Shop", card_token="CARD",
                   disputed_amount=100, currency="EUR", reason="UNRECOGNIZED_TRANSACTION")
     values.update(kw)
-    return Complaint.from_raw(RawRow(row, values))
+    return RawRow.of(row, values)
 
 
 def txn(row=2, **kw):
@@ -20,11 +23,11 @@ def txn(row=2, **kw):
                   merchant_name="shop", card_token="CARD", card_scheme="VISA", amount=100,
                   currency="EUR", status="SETTLED")
     values.update(kw)
-    return Transaction.from_raw(RawRow(row, values))
+    return parse_transaction(RawRow.of(row, values))
 
 
 def decide(complaints, txns, settings=None):
-    return process(complaints, InMemoryTransactions(txns), settings or Settings())
+    return process(tuple(complaints), InMemoryTransactions(txns), settings or Settings())
 
 
 def codes(complaints, txns, settings=None):
@@ -61,9 +64,9 @@ def test_earlier_by_time_not_by_row():
 
 def test_match_by_arn_and_attributes():
     [d] = decide([complaint(transaction_id=None, acquirer_reference="ARN1")], [txn()])
-    assert d.match_method == "ARN"
+    assert d.match.method == "ARN"
     [d] = decide([complaint(transaction_id=None)], [txn()])
-    assert d.match_method == "ATTRIBUTES"
+    assert d.match.method == "ATTRIBUTES"
 
 
 def test_empty_field_is_not_a_conflict_but_mismatch_is():
@@ -110,5 +113,31 @@ def test_only_closing_codes_is_auto():
 def test_threshold_strict_and_missing():
     assert codes([complaint(disputed_amount=99.99)], [txn(amount=99.99)]) == [["REFUND_RECOMMENDED"]]
     assert codes([complaint()], [txn()]) == [["EVIDENCE_REQUIRED"]]
-    usd_only = Settings(refund_thresholds={"USD": Decimal(100)})
+    usd_only = Settings(refund_thresholds=MappingProxyType({"USD": Decimal(100)}))
     assert codes([complaint(disputed_amount=1)], [txn(amount=1)], usd_only) == [["EVIDENCE_REQUIRED"]]
+
+
+# повреждённая транзакция -------------------------------------------------------
+
+def test_corrupt_transaction_is_found_by_id_but_goes_to_manual():
+    corrupt = txn(amount="abc")
+    assert isinstance(corrupt, CorruptTransaction)
+    [d] = decide([complaint()], [corrupt])
+    assert (d.codes, d.verdict, d.match.method) == (["TXN_DATA_INCONSISTENT"], "MANUAL", "TRANSACTION_ID")
+    assert "amount" in d.texts[0]
+
+
+def test_corrupt_transaction_is_never_an_exact_attribute_match():
+    assert codes([complaint(transaction_id=None)], [txn(status="WHATEVER")]) == [["NO_EXACT_MATCH"]]
+
+
+# неизменяемость -------------------------------------------------------------
+
+def test_decisions_are_immutable():
+    import dataclasses
+    import pytest
+    [d] = decide([complaint()], [txn()])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        d.findings = ()
+    with pytest.raises(TypeError):
+        d.source.values["complaint_id"] = "X"

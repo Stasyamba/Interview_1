@@ -1,78 +1,78 @@
 """Общая логика обработки заявок (спека: «Общие правила обработки»).
 
-Каждая заявка проходит пять этапов по порядку. Любой этап может закончить обработку —
-тогда следующие этапы не выполняются. Детали каждого этапа — в одноимённом модуле.
+Каждая заявка проходит пять этапов по порядку. Этап — чистая функция: возвращает либо
+итоговое решение (обработка закончена), либо вход следующего этапа.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
+from typing import TypeIs
 
-from ..domain.model import Complaint, Decision, Transaction
+from ..domain import parsing
+from ..domain.complaint import complaint_id_of
+from ..domain.model import Decision, Match
+from ..domain.rows import RawRow
 from ..domain.settings import Settings
 from ..ports import TransactionRepository
 from . import assessment, dedup, matching, repeat, validation
+from .earlier import Earlier
 
 
-def process(complaints: list[Complaint], transactions: TransactionRepository,
-            settings: Settings) -> list[Decision]:
-    """Решение по каждой заявке. Обрабатываем в порядке поступления, отдаём в порядке файла."""
-    history = History()
+def process(rows: tuple[RawRow, ...], transactions: TransactionRepository,
+            settings: Settings) -> tuple[Decision, ...]:
+    """Решение по каждой строке. Обрабатываем в порядке поступления, отдаём в порядке файла."""
+    by_complaint_id: dict[str, Decision] = {}
+    by_transaction: dict[str, Decision] = {}
+    earlier = Earlier(MappingProxyType(by_complaint_id), MappingProxyType(by_transaction))
+
     decisions: dict[int, Decision] = {}
-    for complaint in processing_order(complaints):
-        decision = decide(complaint, transactions, settings, history)
-        history.remember(decision)
-        decisions[complaint.row] = decision
-    return [decisions[c.row] for c in complaints]
+    for row in processing_order(rows):
+        decision = decide(row, transactions, settings, earlier)
+        decisions[row.row] = decision
+        # что запоминаем для следующих заявок
+        if complaint_id := complaint_id_of(row):
+            by_complaint_id.setdefault(complaint_id, decision)
+        if isinstance(decision.match, Match):
+            by_transaction.setdefault(decision.match.transaction.key, decision)
+    return tuple(decisions[row.row] for row in rows)
 
 
-def decide(complaint: Complaint, transactions: TransactionRepository,
-           settings: Settings, history: History) -> Decision:
-    decision = Decision(complaint)
-
+def decide(row: RawRow, transactions: TransactionRepository, settings: Settings, earlier: Earlier) -> Decision:
     # 1. Валидация: обязательные поля заполнены и в верном формате
-    if validation.reject_invalid(complaint, decision, transactions):
-        return decision
+    complaint = validation.validate(row, transactions)
+    if is_final(complaint):
+        return complaint
 
     # 2. Дедупликация: этот complaint_id уже встречался раньше
-    if dedup.reject_copy(complaint, decision, history):
-        return decision
+    complaint = dedup.check(complaint, earlier)
+    if is_final(complaint):
+        return complaint
 
     # 3. Сопоставление: ровно одна транзакция без противоречий с заявкой
-    transaction = matching.find_transaction(complaint, decision, transactions)
-    if transaction is None:
-        return decision
+    match = matching.find(complaint, transactions)
+    if is_final(match):
+        return match
 
     # 4. Повтор: на эту транзакцию уже была более ранняя заявка
-    if repeat.reject_repeat(transaction, decision, history):
-        return decision
+    match = repeat.check(match, earlier)
+    if is_final(match):
+        return match
 
     # 5. Оценка: причина заявки, статус и суммы транзакции → итоговые коды
-    assessment.assess(complaint, transaction, decision, settings)
-    return decision
+    return assessment.assess(match, settings)
 
 
-def processing_order(complaints: list[Complaint]) -> list[Complaint]:
+def is_final(result: object) -> TypeIs[Decision]:
+    return isinstance(result, Decision)
+
+
+def processing_order(rows: tuple[RawRow, ...]) -> list[RawRow]:
     """По received_time_utc, затем complaint_id, затем номер строки. Без времени — в конец."""
-    return sorted(complaints, key=lambda c: (c.received or datetime.max, c.complaint_id or "", c.row))
-
-
-@dataclass
-class History:
-    """Что этапы 2 и 4 знают о заявках, обработанных раньше текущей."""
-    first_by_complaint_id: dict[str, Decision] = field(default_factory=dict)
-    first_by_transaction: dict[str, Decision] = field(default_factory=dict)
-
-    def first_with_complaint_id(self, complaint_id: str) -> Decision | None:
-        return self.first_by_complaint_id.get(complaint_id)
-
-    def first_for_transaction(self, transaction: Transaction) -> Decision | None:
-        return self.first_by_transaction.get(transaction.key)
-
-    def remember(self, decision: Decision) -> None:
-        complaint_id = decision.complaint.complaint_id
-        if complaint_id:
-            self.first_by_complaint_id.setdefault(complaint_id, decision)
-        # первой считается только заявка с однозначной транзакцией (даже если она ушла в MANUAL)
-        if decision.transaction is not None:
-            self.first_by_transaction.setdefault(decision.transaction.key, decision)
+    def key(row: RawRow):
+        try:
+            received = parsing.timestamp(row.values.get("received_time_utc"))
+        except parsing.InvalidValue:
+            received = datetime.max
+        return received, complaint_id_of(row), row.row
+    return sorted(rows, key=key)
