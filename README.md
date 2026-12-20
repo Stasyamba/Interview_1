@@ -23,13 +23,39 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Тесты
 
 ```bash
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest          # всё
+.venv/bin/python -m pytest -v tests/spec        # соответствие спеке, кейсы названы её формулировками
+.venv/bin/python -m pytest -v tests/decision/test_assessment.py   # один модуль
 ```
 
-- `tests/test_control.py` — контрольный пример из спеки на `Fraud_Complaints.xlsx` / `PSP_Transactions.xlsx`
-  (7 AUTO / 93 MANUAL, 25 / 58, 20 строк таблицы: вердикт, коды, связанные транзакции).
-- `tests/test_decision.py` — правила по этапам, без файлов.
-- `tests/test_adapters.py` — ошибки уровня файла, CLI, конфиг.
+Два слоя, у каждого теста видно, что он проверяет:
+
+**`tests/spec/` — требования, прочитанные прямо из `docs/spec.md`.** Поменяли спеку — тест упадёт, пока код не догонит.
+
+| Тест | Раздел спеки |
+|---|---|
+| `test_control_example.py` | «Контрольный пример»: итоги и каждая строка таблицы |
+| `test_spec_conformance.py` | таблицы колонок входных файлов, «Справочник причин» (коды, влияние, тексты), таблицы этапов 2, 3.3, 5, колонки листа `Verdicts`, `link_role`, `match_method`, «Параметры» |
+
+**`tests/<модуль>/` — по файлу на модуль кода; в шапке файла и класса — пункт спеки.**
+
+| Тест | Модуль | Раздел спеки |
+|---|---|---|
+| `decision/test_processor.py` | `decision/processor.py` | «Общие правила обработки»: порядок, ранний выход, «более ранняя заявка» |
+| `decision/test_validation.py` | `decision/validation.py` | «Этап 1. Валидация строки» |
+| `decision/test_dedup.py` | `decision/dedup.py` | «Этап 2. Дедупликация» |
+| `decision/test_matching.py` | `decision/matching.py` | «Этап 3»: классы 3.1 / 3.2 / 3.3 + «Сравнение значений» |
+| `decision/test_repeat.py` | `decision/repeat.py` | «Этап 4. Повтор» |
+| `decision/test_assessment.py` | `decision/assessment.py` | «Этап 5»: таблица проверок построчно, вердикт, основной поток |
+| `domain/test_parsing.py` | `domain/parsing.py` | «Сравнение значений», форматы колонок |
+| `adapters/test_complaints_xlsx.py` | `adapters/complaints_xlsx.py` | «Входные данные: файл заявок», «Ошибки уровня файла» |
+| `adapters/test_transactions_xlsx.py` | `adapters/transactions_xlsx.py` | «Входные данные: файл транзакций», контракт `TransactionRepository` |
+| `adapters/test_report_xlsx.py` | `adapters/report_xlsx.py` | «Выходные данные: файл результата» |
+| `adapters/test_config_yaml.py` | `adapters/config_yaml.py` | «Параметры и допущения» |
+| `adapters/test_cli.py` | `cli.py` | «Ошибки уровня файла»: список ошибок, код выхода 2 |
+
+Сборщики данных — `tests/builders.py`: заявка и транзакция по умолчанию согласованы, тест меняет только
+проверяемые поля.
 
 ## Устройство
 
