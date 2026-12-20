@@ -54,8 +54,32 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `adapters/test_config_yaml.py` | `adapters/config_yaml.py` | «Параметры и допущения» |
 | `adapters/test_cli.py` | `cli.py` | «Ошибки уровня файла»: список ошибок, код выхода 2 |
 
-Сборщики данных — `tests/builders.py`: заявка и транзакция по умолчанию согласованы, тест меняет только
-проверяемые поля.
+### Как устроен тест
+
+Каждый тест — сценарий «Дано / Когда / Тогда»; имена — по-английски, описания — по-русски словами спеки:
+
+```python
+def test_several_transactions_with_arn_give_ambiguous_match(self):
+    # Дано: у T1 и T2 одинаковый ARN1, в заявке нет ID
+    db = transactions(a_transaction("T1", acquirer_reference="ARN1"),
+                      a_transaction("T2", acquirer_reference="ARN1"))
+    complaint = a_valid_complaint(transaction_id=None, acquirer_reference="ARN1")
+
+    # Когда: ищем транзакцию
+    decision = find(complaint, db)
+
+    # Тогда: AMBIGUOUS_MATCH, обе — кандидаты
+    assert decision.codes == ["AMBIGUOUS_MATCH"]
+    assert links_of(decision) == [("CANDIDATE", "T1"), ("CANDIDATE", "T2")]
+```
+
+- Шапка файла — модуль и раздел спеки; docstring класса или теста — цитата правила, если она есть.
+- Табличные правила (проверки этапа 5) — список сценариев `Check(rule, complaint, transaction, codes)`,
+  в отчёте pytest кейс назван формулировкой правила.
+- Словарь шагов — `tests/builders.py`: «Дано» — `a_complaint`, `a_valid_complaint`, `a_transaction`,
+  `transactions`, `a_match`, `earlier_complaints`, `settings_with_thresholds`; «Когда» — функция модуля или
+  `process_complaints`; «Тогда» — `decision.codes`, `decision.verdict`, `links_of`, `param_of`.
+  Заявка и транзакция по умолчанию согласованы (C1 → T1, 100 EUR) — тест задаёт только проверяемые поля.
 
 ## Устройство
 
