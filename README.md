@@ -23,63 +23,60 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Тесты
 
 ```bash
-.venv/bin/python -m pytest          # всё
-.venv/bin/python -m pytest -v tests/spec        # соответствие спеке, кейсы названы её формулировками
-.venv/bin/python -m pytest -v tests/decision/test_assessment.py   # один модуль
+.venv/bin/python -m pytest                    # всё
+.venv/bin/python -m pytest --spec-report      # тесты как спецификация: раздел → пункт → код → сценарии
+.venv/bin/python -m pytest tests/specification/test_05_stage_3_matching.py   # один раздел
 ```
 
-Два слоя, у каждого теста видно, что он проверяет:
+Тесты читаются как спецификация. `tests/specification/` повторяет `docs/spec.md` раздел за разделом:
 
-**`tests/spec/` — требования, прочитанные прямо из `docs/spec.md`.** Поменяли спеку — тест упадёт, пока код не догонит.
-
-| Тест | Раздел спеки |
+| Файл | Раздел спеки |
 |---|---|
-| `test_control_example.py` | «Контрольный пример»: итоги и каждая строка таблицы |
-| `test_spec_conformance.py` | таблицы колонок входных файлов, «Справочник причин» (коды, влияние, тексты), таблицы этапов 2, 3.3, 5, колонки листа `Verdicts`, `link_role`, `match_method`, «Параметры» |
+| `test_01_complaints_file.py` | Входные данные: файл заявок |
+| `test_02_transactions_file.py` | Входные данные: файл транзакций |
+| `test_03_general_rules.py` | Общие правила обработки: пять этапов, порядок, сравнение значений, ошибки уровня файла |
+| `test_04_stages_1_2.py` | Этапы 1–2: валидация и дедупликация |
+| `test_05_stage_3_matching.py` | Этап 3: сопоставление (3.1 / 3.2 / 3.3) |
+| `test_06_stages_4_5.py` | Этапы 4–5: повтор, оценка (таблица проверок построчно), вердикт, основной поток |
+| `test_07_reason_catalog.py` | Справочник причин |
+| `test_08_output_file.py` | Выходные данные: файл результата |
+| `test_09_control_example.py` | Контрольный пример: итоги и каждая строка таблицы |
+| `test_10_parameters.py` | Параметры и допущения |
+| `test_11_beyond_spec.py` | Решения там, где спецификация молчит (Excel, запросы к базе, неизменяемость, CLI) |
 
-**`tests/<модуль>/` — по файлу на модуль кода; в шапке файла и класса — пункт спеки.**
-
-| Тест | Модуль | Раздел спеки |
-|---|---|---|
-| `decision/test_processor.py` | `decision/processor.py` | «Общие правила обработки»: порядок, ранний выход, «более ранняя заявка» |
-| `decision/test_validation.py` | `decision/validation.py` | «Этап 1. Валидация строки» |
-| `decision/test_dedup.py` | `decision/dedup.py` | «Этап 2. Дедупликация» |
-| `decision/test_matching.py` | `decision/matching.py` | «Этап 3»: классы 3.1 / 3.2 / 3.3 + «Сравнение значений» |
-| `decision/test_repeat.py` | `decision/repeat.py` | «Этап 4. Повтор» |
-| `decision/test_assessment.py` | `decision/assessment.py` | «Этап 5»: таблица проверок построчно, вердикт, основной поток |
-| `domain/test_parsing.py` | `domain/parsing.py` | «Сравнение значений», форматы колонок |
-| `adapters/test_complaints_xlsx.py` | `adapters/complaints_xlsx.py` | «Входные данные: файл заявок», «Ошибки уровня файла» |
-| `adapters/test_transactions_xlsx.py` | `adapters/transactions_xlsx.py` | «Входные данные: файл транзакций», контракт `TransactionRepository` |
-| `adapters/test_report_xlsx.py` | `adapters/report_xlsx.py` | «Выходные данные: файл результата» |
-| `adapters/test_config_yaml.py` | `adapters/config_yaml.py` | «Параметры и допущения» |
-| `adapters/test_cli.py` | `cli.py` | «Ошибки уровня файла»: список ошибок, код выхода 2 |
-
-### Как устроен тест
-
-Каждый тест — сценарий «Дано / Когда / Тогда»; имена — по-английски, описания — по-русски словами спеки:
+Внутри файла класс — пункт раздела. Над классом указан код, который этот пункт реализует:
 
 ```python
-def test_several_transactions_with_arn_give_ambiguous_match(self):
-    # Дано: у T1 и T2 одинаковый ARN1, в заявке нет ID
-    db = transactions(a_transaction("T1", acquirer_reference="ARN1"),
-                      a_transaction("T2", acquirer_reference="ARN1"))
-    complaint = a_valid_complaint(transaction_id=None, acquirer_reference="ARN1")
+pytestmark = spec.section("Этап 3: сопоставление с транзакцией")
 
-    # Когда: ищем транзакцию
-    decision = find(complaint, db)
+@spec.item("3.2. По acquirer_reference", implemented_by=[matching.find, TransactionRepository.lookup])
+class TestByArn:
+    """«Если transaction_id пуст или не найден, а ARN заполнен и найден.»"""     # цитата спеки
 
-    # Тогда: AMBIGUOUS_MATCH, обе — кандидаты
-    assert decision.codes == ["AMBIGUOUS_MATCH"]
-    assert links_of(decision) == [("CANDIDATE", "T1"), ("CANDIDATE", "T2")]
+    def test_arn_of_several_transactions(self):
+        """ARN найден у нескольких → AMBIGUOUS_MATCH, MANUAL, все как CANDIDATE"""  # правило одной строкой
+        # Дано: у T1 и T2 одинаковый ARN1, в заявке нет ID
+        db = transactions(a_transaction("T1", acquirer_reference="ARN1"),
+                          a_transaction("T2", acquirer_reference="ARN1"))
+
+        # Когда: ищем транзакцию
+        decision = matching.find(a_valid_complaint(transaction_id=None, acquirer_reference="ARN1"), db)
+
+        # Тогда: AMBIGUOUS_MATCH, обе — кандидаты
+        assert (decision.codes, decision.verdict) == (["AMBIGUOUS_MATCH"], "MANUAL")
+        assert links_of(decision) == [("CANDIDATE", "T1"), ("CANDIDATE", "T2")]
 ```
 
-- Шапка файла — модуль и раздел спеки; docstring класса или теста — цитата правила, если она есть.
-- Табличные правила (проверки этапа 5) — список сценариев `Check(rule, complaint, transaction, codes)`,
-  в отчёте pytest кейс назван формулировкой правила.
-- Словарь шагов — `tests/builders.py`: «Дано» — `a_complaint`, `a_valid_complaint`, `a_transaction`,
-  `transactions`, `a_match`, `earlier_complaints`, `settings_with_thresholds`; «Когда» — функция модуля или
-  `process_complaints`; «Тогда» — `decision.codes`, `decision.verdict`, `links_of`, `param_of`.
-  Заявка и транзакция по умолчанию согласованы (C1 → T1, 100 EUR) — тест задаёт только проверяемые поля.
+- `implemented_by` принимает сами функции, классы и модули, а не строки. Если код переименуют, тест перестанет импортироваться, и ссылка не устареет незаметно.
+- `pytest --spec-report` печатает спецификацию в порядке `docs/spec.md`: раздел, пункт, файлы и функции, которые его реализуют, и сценарии с результатом ✓ или ✗.
+- Таблицы спеки (колонки, справочник причин, контрольный пример, параметры) тесты читают прямо из `docs/spec.md` через `tests/spec_tables.py`. Если поменять спеку, тест упадёт, пока код не догонит.
+- Шаги сценариев собраны в `tests/builders.py`:
+  - «Дано»: `a_complaint`, `a_valid_complaint`, `a_transaction`, `transactions`, `a_match`, `earlier_complaints`, `settings_with_thresholds`;
+  - «Когда»: функция модуля или `process_complaints`;
+  - «Тогда»: `decision.codes`, `decision.verdict`, `links_of`, `param_of`.
+
+  Заявка и транзакция по умолчанию согласованы (C1 → T1, 100 EUR), поэтому тест задаёт только поля, которые проверяет.
+- Разметку и отчёт делают `tests/spec_marks.py` и `tests/conftest.py`.
 
 ## Устройство
 
