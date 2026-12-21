@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import date
 from pathlib import Path
 
 from ..domain.rows import RefKind, TxnRef
@@ -39,12 +40,17 @@ class InMemoryTransactions:
             card_merchant = _card_merchant(t)
             if card_merchant:
                 self._by_card_merchant[card_merchant] = self._by_card_merchant.get(card_merchant, ()) + (t,)
+        days = [d for t in transactions if isinstance(d := t.comparable().get("purchase_date_utc"), date)]
+        self._period = (min(days), max(days)) if days else ()
 
     def lookup(self, ref: TxnRef) -> tuple[Transaction, ...]:
         return self._by_ref.get(ref, ())
 
     def find_by_card_merchant(self, card: str, merchant: str) -> tuple[Transaction, ...]:
         return self._by_card_merchant.get((card, merchant.lower()), ())
+
+    def covers(self, day: date) -> bool:
+        return bool(self._period) and self._period[0] <= day <= self._period[1]
 
 
 def _card_merchant(t: Transaction) -> tuple[str, str] | tuple[()]:

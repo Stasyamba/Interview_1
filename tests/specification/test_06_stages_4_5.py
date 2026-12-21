@@ -55,16 +55,16 @@ class TestStage4Repeat:
         assert decision.texts == ["Повторная заявка на T1, первая — C0"]
 
 
-@spec.item("Этап 4. Какая заявка считается первой", implemented_by=[processor.process, repeat.check])
+@spec.item("Этап 4. Какая заявка считается первой", implemented_by=[processor.is_first_candidate, repeat.check])
 class TestStage4FirstComplaint:
     """«Это правило действует, даже если первая заявка ушла на ручной разбор. Заявки, которые на этапе 3
     получили DATA_CONFLICT, AMBIGUOUS_MATCH или NO_EXACT_MATCH, первой не считаются.»"""
 
     def test_first_counts_even_if_it_went_to_manual_review(self):
         """первая считается, даже если ушла на ручной разбор"""
-        # Дано: C1 на часть суммы T1 (ручной разбор), потом C2 на T1
+        # Дано: C1 на часть суммы T1 (ручной разбор), потом C2 на ту же сумму
         rows = (a_complaint(complaint_id="C1", disputed_amount=50),
-                a_complaint(row=3, complaint_id="C2", received_time_utc="2026-10-02 00:00:00"))
+                a_complaint(row=3, complaint_id="C2", received_time_utc="2026-10-02 00:00:00", disputed_amount=50))
 
         # Когда: обрабатываем файл
         decisions = process_complaints(*rows, known_transactions=(a_transaction("T1"),))
@@ -83,6 +83,52 @@ class TestStage4FirstComplaint:
 
         # Тогда: C2 обрабатывается как первая
         assert [d.codes for d in decisions] == [["DATA_CONFLICT"], ["EVIDENCE_REQUIRED"]]
+
+    def test_withdrawn_complaint_does_not_count(self):
+        """отозванная заявка первой не считается: держатель мог передумать"""
+        # Дано: C1 на T1 отозвана, потом C2 на T1 с подозрением на мошенничество
+        rows = (a_complaint(complaint_id="C1", reason="WITHDRAWN"),
+                a_complaint(row=3, complaint_id="C2", received_time_utc="2026-10-02 00:00:00",
+                            reason="FRAUD_SUSPECTED"))
+
+        # Когда: обрабатываем файл
+        decisions = process_complaints(*rows, known_transactions=(a_transaction("T1"),))
+
+        # Тогда: C2 проходит обычную оценку, а следующая за ней уже была бы повтором C2
+        assert [d.codes for d in decisions] == [["WITHDRAWN"], ["UNCONFIRMED_FRAUD"]]
+
+
+@spec.item("Этап 4. Повтор на другую сумму", implemented_by=[repeat.check])
+class TestStage4RepeatDifferentAmount:
+    """«Если сумма текущей заявки отличается от суммы первой, это может быть претензия на другую часть
+    платежа. Тогда заявка получает REPEAT_DIFFERENT_AMOUNT, вердикт MANUAL, с той же ссылкой на первую
+    заявку и транзакцию.»"""
+
+    def test_other_amount_goes_to_manual(self):
+        """другая сумма → REPEAT_DIFFERENT_AMOUNT, MANUAL, со ссылкой на первую"""
+        # Дано: на T1 уже была заявка C0 на 100 (строка 7), новая — на 50
+        first = an_earlier_decision(a_complaint(row=7, complaint_id="C0", disputed_amount=100))
+        match = a_match(a_valid_complaint(disputed_amount=50), a_transaction("T1"))
+
+        # Когда: проверяем на повтор
+        decision = repeat.check(match, earlier_complaints(by_transaction={"T1": first}))
+
+        # Тогда: на ручной разбор, со ссылкой на C0 и обеими суммами в тексте
+        assert (decision.codes, decision.verdict) == (["REPEAT_DIFFERENT_AMOUNT"], "MANUAL")
+        assert decision.related == Related("C0", 7)
+        assert decision.texts == ["Повторная заявка на T1 на другую сумму: 50.00, в первой C0 — 100.00"]
+
+    def test_same_amount_written_differently_is_same(self):
+        """100 и 100.00 — одна сумма: это обычный повтор"""
+        # Дано: первая на «100.00», новая на 100
+        first = an_earlier_decision(a_complaint(row=7, complaint_id="C0", disputed_amount="100.00"))
+
+        # Когда: проверяем на повтор
+        decision = repeat.check(a_match(a_valid_complaint(disputed_amount=100), a_transaction("T1")),
+                                earlier_complaints(by_transaction={"T1": first}))
+
+        # Тогда: AUTO-повтор
+        assert decision.codes == ["REPEAT_FOR_TRANSACTION"]
 
 
 @spec.item("Этап 5, шаг 1. Отзыв", implemented_by=[assessment.assess])

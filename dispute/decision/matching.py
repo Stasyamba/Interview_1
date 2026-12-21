@@ -66,7 +66,18 @@ def _by_attributes(c: ValidComplaint, transactions: TransactionRepository,
     if same_card_merchant:
         return _unmatched(c, LinkRole.CANDIDATE, same_card_merchant,
                           Finding.of(Code.NO_EXACT_MATCH, n=len(same_card_merchant)))
-    return Decision(c.source, (Finding.of(Code.TXN_NOT_FOUND),))
+    return _nothing_found(c, transactions, not_found)
+
+
+def _nothing_found(c: ValidComplaint, transactions: TransactionRepository,
+                   not_found: tuple[TxnRef, ...]) -> Decision:
+    """AUTO-закрытие только когда нет причин думать, что транзакция есть, но не попала в выгрузку."""
+    reasons_to_check = []
+    if not_found:  # эмитент назвал конкретную транзакцию, а её нет
+        reasons_to_check.append(Finding.of(Code.DATA_CONFLICT, fields=_describe_not_found(not_found)))
+    if not transactions.covers(c.purchase_date):
+        reasons_to_check.append(Finding.of(Code.OUTSIDE_EXPORT_PERIOD, purchase_date=c.purchase_date))
+    return Decision(c.source, tuple(reasons_to_check) or (Finding.of(Code.TXN_NOT_FOUND),))
 
 
 def _is_exact(c: ValidComplaint, t: Transaction) -> bool:

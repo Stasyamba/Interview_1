@@ -76,6 +76,14 @@ class TestRowWithFormatError:
         assert isinstance(t1, CorruptTransaction) and t1.invalid_columns == ("amount",)
         assert db.find_by_card_merchant("CARD", "shop") == (t1,)
 
+    def test_amount_finer_than_currency_is_format_error(self):
+        """в сумме транзакции знаков больше, чем у валюты, — это тоже ошибка формата"""
+        # Дано: возврат 10.005 EUR
+        t = a_transaction("T1", refunded_amount="10.005")
+
+        # Тогда: строка повреждена по этой колонке
+        assert isinstance(t, CorruptTransaction) and t.invalid_columns == ("refunded_amount",)
+
     def test_complaint_linked_to_it_goes_to_manual(self):
         """заявка на такую транзакцию — TXN_DATA_INCONSISTENT на ручной разбор"""
         # Дано: заявка на T1, у T1 сумма не число

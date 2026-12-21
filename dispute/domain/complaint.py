@@ -65,6 +65,7 @@ class InvalidComplaint:
 
 def parse_complaint(row: RawRow) -> ValidComplaint | InvalidComplaint:
     parsed, errors = p.parse_fields(row.values, REQUIRED_PARSERS)
+    errors += p.finer_than_currency(parsed, ("disputed_amount",))
     refs = references(row.values)
     if errors:
         return InvalidComplaint(row, refs, errors)
