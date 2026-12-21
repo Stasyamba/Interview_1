@@ -49,10 +49,14 @@ class TestStage1Validation:
         ("disputed_amount", 0),
         ("disputed_amount", -5),
         ("disputed_amount", "abc"),
+        ("disputed_amount", "100.005"),
+        ("disputed_amount", "100.00999"),
         ("currency", "EURO"),
         ("currency", "E1R"),
     ], ids=["дата-время без времени", "дата-время в чужом формате", "дата не разбирается",
-            "сумма 0", "сумма меньше 0", "сумма не число", "валюта из 4 букв", "валюта с цифрой"])
+            "сумма 0", "сумма меньше 0", "сумма не число", "в сумме знаков больше, чем у EUR",
+            "лишние знаки в пределах 5 — не шум",
+            "валюта из 4 букв", "валюта с цифрой"])
     def test_value_in_wrong_format(self, column, value):
         """значение не в формате колонки → INVALID_INPUT с этим полем"""
         # Дано: значение не в формате колонки
@@ -64,6 +68,18 @@ class TestStage1Validation:
         # Тогда: INVALID_INPUT с этим полем
         assert decision.codes == ["INVALID_INPUT"]
         assert param_of(decision, "fields") == column
+
+    @pytest.mark.parametrize("amount, currency, valid", [
+        ("100.5", "JPY", False), ("100", "JPY", True), ("1.005", "KWD", True),
+    ], ids=["JPY с копейками", "JPY целая", "KWD 3 знака"])
+    def test_precision_depends_on_currency_of_complaint(self, amount, currency, valid):
+        """сколько знаков допустимо в сумме — решает валюта заявки"""
+        # Дано: сумма в валюте с другой точностью, чем у EUR
+        # Когда: проверяем строку
+        result = validation.validate(a_complaint(disputed_amount=amount, currency=currency), transactions())
+
+        # Тогда: валидна, только если знаков не больше, чем у валюты
+        assert isinstance(result, ValidComplaint) is valid
 
     def test_all_invalid_fields_are_listed(self):
         """в тексте перечислены все поля с ошибкой («где перечислены поля с ошибкой»)"""
@@ -171,11 +187,11 @@ class TestStage2Deduplication:
         assert links_of(decision) == [("REFERENCED_BY_ID", "T1")]
 
     def test_fields_are_compared_after_normalization(self):
-        """поля сравниваются по правилам «Сравнения значений»: пробелы, регистр валюты, 2 знака суммы"""
-        # Дано: копия отличается только пробелами, регистром валюты и третьим знаком суммы
+        """поля сравниваются по правилам «Сравнения значений»: пробелы, регистр валюты, сумма как число"""
+        # Дано: копия отличается только пробелами, регистром валюты и записью суммы (100 и 100.0)
         first = an_earlier_decision(a_complaint(row=5, complaint_id="C1"))
         complaint = a_valid_complaint(complaint_id="C1", currency=" eur ", merchant_name="Shop  ",
-                                      disputed_amount=100.001)
+                                      disputed_amount="100.0")
 
         # Когда: проверяем на копии
         decision = dedup.check(complaint, earlier_complaints({"C1": first}))

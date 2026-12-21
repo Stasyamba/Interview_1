@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -38,6 +38,10 @@ class TransactionRepository(Protocol):
 
     def find_by_card_merchant(self, card: str, merchant: str) -> tuple[Transaction, ...]:
         """merchant сравнивается без учёта регистра."""
+        ...
+
+    def covers(self, day: date) -> bool:
+        """Есть ли в базе данные за этот день. Для выгрузки — от самой ранней до самой поздней даты транзакции."""
         ...
 
 

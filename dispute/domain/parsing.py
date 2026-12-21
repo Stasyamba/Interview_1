@@ -9,7 +9,9 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-CENT = Decimal("0.01")
+# Excel хранит числа как float: 0.1 + 0.2 приходит как 0.30000000000000004.
+# Сначала округляем до 5 знаков, потом проверяем точность по валюте.
+NOISE_PLACES = Decimal("0.00001")
 ZERO = Decimal("0.00")
 _DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -104,7 +106,7 @@ def _strptime(value, pattern: re.Pattern, fmt: str) -> datetime:
 # суммы -----------------------------------------------------------------------
 
 def amount(value) -> Decimal:
-    """Число, округлённое до 2 знаков половиной вверх."""
+    """Число, округлённое до 5 знаков половиной вверх; точность по валюте проверяет finer_than_currency."""
     if isinstance(value, bool):
         raise InvalidValue(value)
     if isinstance(value, (int, float, Decimal)):
@@ -116,7 +118,7 @@ def amount(value) -> Decimal:
             raise InvalidValue(value) from e
     if not d.is_finite():
         raise InvalidValue(value)
-    return d.quantize(CENT, rounding=ROUND_HALF_UP)
+    return d.quantize(NOISE_PLACES, rounding=ROUND_HALF_UP)
 
 
 def positive_amount(value) -> Decimal:
@@ -139,9 +141,37 @@ def covered_amount(value) -> Decimal:
 def comparable_amount(value) -> str:
     """Сумма как строка для сравнения копий; неразборчивое значение — как есть."""
     try:
-        return str(amount(value))
+        return f"{amount(value).normalize():f}"
     except InvalidValue:
         return optional_text(value)
+
+
+# точность суммы по валюте ------------------------------------------------------
+
+# Знаков после запятой у валюты по ISO 4217; валюты не из списка — 2
+MINOR_UNITS = {
+    **dict.fromkeys(("BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF",
+                     "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF"), 0),
+    **dict.fromkeys(("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"), 3),
+    "CLF": 4, "UYW": 4,
+}
+DEFAULT_MINOR_UNITS = 2
+
+
+def minor_units(currency_code: str) -> int:
+    return MINOR_UNITS.get(currency_code, DEFAULT_MINOR_UNITS)
+
+
+def finer_than_currency(parsed: Mapping, amount_columns: tuple[str, ...], currency_column: str = "currency") -> tuple[str, ...]:
+    """Колонки сумм, в которых знаков после запятой больше, чем у валюты строки."""
+    if currency_column not in parsed:
+        return ()
+    places = minor_units(parsed[currency_column])
+    return tuple(c for c in amount_columns if c in parsed and _decimal_places(parsed[c]) > places)
+
+
+def _decimal_places(d: Decimal) -> int:
+    return max(0, -d.normalize().as_tuple().exponent)
 
 
 def fmt(value) -> str:

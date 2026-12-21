@@ -121,7 +121,8 @@ class TestByArn:
         assert param_of(decision, "fields").startswith("currency")
 
 
-@spec.item("3.3. По атрибутам", implemented_by=[matching.find, TransactionRepository.find_by_card_merchant])
+@spec.item("3.3. По атрибутам",
+           implemented_by=[matching.find, TransactionRepository.find_by_card_merchant, TransactionRepository.covers])
 class TestByAttributes:
     """«Если ни transaction_id, ни ARN не нашли транзакцию. Точное совпадение — это равенство всех пяти
     полей: card_token, merchant_name, дата, currency и сумма заявки, равная сумме транзакции.»
@@ -173,8 +174,8 @@ class TestByAttributes:
         assert links_of(decision) == [("CANDIDATE", "T1")]
 
     def test_no_transactions_of_card_at_merchant(self):
-        """нет ни одной транзакции этой карты у мерчанта → TXN_NOT_FOUND, AUTO, без привязок"""
-        # Дано: у этой карты в магазине нет транзакций
+        """нет транзакций карты у мерчанта, ненайденных ссылок нет, дата в периоде → TXN_NOT_FOUND, AUTO"""
+        # Дано: у этой карты в магазине нет транзакций, ссылок в заявке нет, дата покупки в периоде выгрузки
         complaint = a_valid_complaint(**WITHOUT_REFERENCES, card_token="CARD-OTHER")
 
         # Когда: ищем транзакцию
@@ -182,6 +183,40 @@ class TestByAttributes:
 
         # Тогда: TXN_NOT_FOUND, автоматически, ничего не привязано
         assert (decision.codes, decision.verdict, links_of(decision)) == (["TXN_NOT_FOUND"], "AUTO", [])
+
+    def test_nothing_found_but_reference_filled(self):
+        """ничего не найдено, но заполненный transaction_id не найден → DATA_CONFLICT, MANUAL, без привязок"""
+        # Дано: заявка ссылается на T9, а у карты нет транзакций у мерчанта
+        complaint = a_valid_complaint(transaction_id="T9", acquirer_reference=None, card_token="CARD-OTHER")
+
+        # Когда: ищем транзакцию
+        decision = matching.find(complaint, transactions(a_transaction("T1")))
+
+        # Тогда: эмитент назвал транзакцию, которой у нас нет, — на ручной разбор
+        assert (decision.codes, decision.verdict, links_of(decision)) == (["DATA_CONFLICT"], "MANUAL", [])
+        assert param_of(decision, "fields") == "transaction_id (T9 не найден)"
+
+    def test_nothing_found_and_purchase_outside_export_period(self):
+        """ничего не найдено, дата покупки вне периода выгрузки → OUTSIDE_EXPORT_PERIOD, MANUAL"""
+        # Дано: выгрузка за 2026-09-30, покупка 2026-08-15, ссылок в заявке нет
+        complaint = a_valid_complaint(**WITHOUT_REFERENCES, purchase_date_utc="2026-08-15")
+
+        # Когда: ищем транзакцию
+        decision = matching.find(complaint, transactions(a_transaction("T1", card_token="CARD-OTHER")))
+
+        # Тогда: транзакция могла не попасть в выгрузку — на ручной разбор
+        assert (decision.codes, decision.verdict) == (["OUTSIDE_EXPORT_PERIOD"], "MANUAL")
+
+    def test_both_reasons_give_both_codes(self):
+        """и ненайденная ссылка, и дата вне периода → оба кода"""
+        # Дано: ссылка на T9 и покупка вне периода
+        complaint = a_valid_complaint(transaction_id="T9", acquirer_reference=None, purchase_date_utc="2026-08-15")
+
+        # Когда: ищем транзакцию
+        decision = matching.find(complaint, transactions(a_transaction("T1", card_token="CARD-OTHER")))
+
+        # Тогда: оба кода
+        assert decision.codes == ["DATA_CONFLICT", "OUTSIDE_EXPORT_PERIOD"]
 
     def test_transaction_with_format_error_is_never_exact(self):
         """транзакция с ошибкой формата не бывает точным совпадением, только кандидатом"""

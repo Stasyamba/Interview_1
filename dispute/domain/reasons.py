@@ -22,8 +22,10 @@ class Code(StrEnum):
     DATA_CONFLICT = "DATA_CONFLICT"
     AMBIGUOUS_MATCH = "AMBIGUOUS_MATCH"
     NO_EXACT_MATCH = "NO_EXACT_MATCH"
+    OUTSIDE_EXPORT_PERIOD = "OUTSIDE_EXPORT_PERIOD"
     TXN_NOT_FOUND = "TXN_NOT_FOUND"
     REPEAT_FOR_TRANSACTION = "REPEAT_FOR_TRANSACTION"
+    REPEAT_DIFFERENT_AMOUNT = "REPEAT_DIFFERENT_AMOUNT"
     WITHDRAWN = "WITHDRAWN"
     UNCONFIRMED_FRAUD = "UNCONFIRMED_FRAUD"
     UNKNOWN_REASON = "UNKNOWN_REASON"
@@ -47,8 +49,12 @@ CATALOG: Mapping[Code, tuple[Impact, str]] = MappingProxyType({
     Code.DATA_CONFLICT: (Impact.MANUAL, "Поля заявки противоречат транзакции: {fields}"),
     Code.AMBIGUOUS_MATCH: (Impact.MANUAL, "Подходят несколько транзакций: {n}"),
     Code.NO_EXACT_MATCH: (Impact.MANUAL, "Точного совпадения нет, у мерчанта есть транзакции этой карты: {n}"),
+    Code.OUTSIDE_EXPORT_PERIOD: (Impact.MANUAL, "Дата покупки {purchase_date} вне периода выгрузки транзакций: "
+                                                "транзакция могла не попасть в выгрузку"),
     Code.TXN_NOT_FOUND: (Impact.AUTO, "Транзакция не найдена ни по ID, ни по ARN, ни по карте у мерчанта"),
     Code.REPEAT_FOR_TRANSACTION: (Impact.AUTO, "Повторная заявка на {transaction_id}, первая — {complaint_id}"),
+    Code.REPEAT_DIFFERENT_AMOUNT: (Impact.MANUAL, "Повторная заявка на {transaction_id} на другую сумму: "
+                                                  "{disputed_amount}, в первой {complaint_id} — {first_amount}"),
     Code.WITHDRAWN: (Impact.AUTO, "Держатель карты отозвал заявку"),
     Code.UNCONFIRMED_FRAUD: (Impact.MANUAL, "Эмитент подозревает мошенничество, держатель карты не подтвердил"),
     Code.UNKNOWN_REASON: (Impact.MANUAL, "Неизвестная причина заявки: {reason}"),

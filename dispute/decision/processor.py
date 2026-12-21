@@ -12,6 +12,7 @@ from typing import TypeIs
 from ..domain import parsing
 from ..domain.complaint import complaint_id_of
 from ..domain.model import Decision, Match
+from ..domain.reasons import Code
 from ..domain.rows import RawRow
 from ..domain.settings import Settings
 from ..ports import TransactionRepository
@@ -33,7 +34,7 @@ def process(rows: tuple[RawRow, ...], transactions: TransactionRepository,
         # что запоминаем для следующих заявок
         if complaint_id := complaint_id_of(row):
             by_complaint_id.setdefault(complaint_id, decision)
-        if isinstance(decision.match, Match):
+        if is_first_candidate(decision):
             by_transaction.setdefault(decision.match.transaction.key, decision)
     return tuple(decisions[row.row] for row in rows)
 
@@ -61,6 +62,11 @@ def decide(row: RawRow, transactions: TransactionRepository, settings: Settings,
 
     # 5. Оценка: причина заявки, статус и суммы транзакции → итоговые коды
     return assessment.assess(match, settings)
+
+
+def is_first_candidate(decision: Decision) -> bool:
+    """Может ли заявка быть первой на транзакцию (этап 4): сопоставлена однозначно и не отозвана."""
+    return isinstance(decision.match, Match) and Code.WITHDRAWN not in decision.codes
 
 
 def is_final(result: object) -> TypeIs[Decision]:

@@ -78,6 +78,15 @@ class TestTransactionQueries:
         assert transactions(t).find_by_card_merchant("CARD", "SHOP") == (t,)
         assert transactions(t).find_by_card_merchant("card", "Shop") == ()
 
+    def test_export_period_is_from_earliest_to_latest_transaction_date(self):
+        """период выгрузки — от самой ранней до самой поздней даты транзакции, включительно"""
+        from datetime import date
+        db = transactions(a_transaction("T1", transaction_time_utc="2026-10-01 00:00:01"),
+                          a_transaction("T2", transaction_time_utc="2026-10-28 23:59:59"))
+        assert db.covers(date(2026, 10, 1)) and db.covers(date(2026, 10, 28))
+        assert not db.covers(date(2026, 9, 30)) and not db.covers(date(2026, 10, 29))
+        assert not transactions().covers(date(2026, 10, 1))
+
     def test_extra_columns_are_kept(self, tmp_path):
         """лишние колонки выгрузки сохраняются — они нужны листу Linked_Transactions"""
         path = write_xlsx(tmp_path / "t.xlsx", [*TRANSACTION_DEFAULTS, "region"],
@@ -112,4 +121,4 @@ def test_successful_cli_run(tmp_path, capsys):
     # Тогда: код 0, файл создан, итоги напечатаны
     assert exit_code == 0
     assert len(list(tmp_path.glob("dispute_verdicts_*.xlsx"))) == 1
-    assert "AUTO=7 MANUAL=93" in capsys.readouterr().out
+    assert "AUTO=6 MANUAL=94" in capsys.readouterr().out

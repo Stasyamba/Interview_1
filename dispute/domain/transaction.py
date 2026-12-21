@@ -40,6 +40,7 @@ PARSERS = {
     "charged_back_amount": p.covered_amount,
 }
 REQUIRED_COLUMNS = tuple(c for c in PARSERS if c not in ("refunded_amount", "charged_back_amount"))
+AMOUNT_COLUMNS = ("amount", "refunded_amount", "charged_back_amount")
 
 # колонка → поле для проверки согласованности с заявкой
 _COMPARABLE = {"card_token": "card_token", "merchant_name": "merchant_name",
@@ -107,6 +108,7 @@ Transaction = ValidTransaction | CorruptTransaction
 
 def parse_transaction(row: RawRow) -> Transaction:
     parsed, errors = p.parse_fields(row.values, PARSERS)
+    errors += p.finer_than_currency(parsed, AMOUNT_COLUMNS)
     refs = references(row.values)
     if errors:
         return CorruptTransaction(row, refs, errors, parsed)
