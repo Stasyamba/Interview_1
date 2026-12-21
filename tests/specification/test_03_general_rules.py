@@ -5,6 +5,7 @@
 входных файлов, собирает их вместе cli.py.
 """
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -159,9 +160,26 @@ class TestValueComparison:
         # Тогда: лишние знаки — ошибка формата этой колонки
         assert finer == (("disputed_amount",) if too_fine else ())
 
-    def test_amounts_are_compared_exactly_without_rounding(self):
-        """Суммы сравниваются точно, без округления: 100 и 100.00 — одна сумма."""
+    def test_amounts_are_compared_exactly(self):
+        """После округления до 5 знаков суммы сравниваются точно: 100 и 100.00 — одна сумма."""
         assert parsing.amount(100) == parsing.amount("100.00")
+
+    @pytest.mark.parametrize("cell, expected", [
+        (0.1 + 0.2, "0.3"), (100.000004, "100"), (100.000005, "100.00001"), ("2.675", "2.675"),
+    ], ids=["шум float из Excel", "шестой знак < 5", "шестой знак = 5, половина вверх", "до 5 знаков не трогаем"])
+    def test_amounts_are_rounded_to_five_places_first(self, cell, expected):
+        """Суммы сначала округляются до 5 знаков после запятой (половина вверх)."""
+        assert parsing.amount(cell) == Decimal(expected)
+
+    def test_excel_noise_does_not_make_amount_invalid(self):
+        """«шум» float не делает сумму ошибкой формата, а настоящие лишние знаки — делают"""
+        # Дано: 0.1 + 0.2 из Excel и честные 100.005 в EUR
+        noisy = {"disputed_amount": parsing.amount(0.1 + 0.2), "currency": "EUR"}
+        too_fine = {"disputed_amount": parsing.amount("100.005"), "currency": "EUR"}
+
+        # Тогда: первая проходит, вторая — ошибка формата
+        assert parsing.finer_than_currency(noisy, ("disputed_amount",)) == ()
+        assert parsing.finer_than_currency(too_fine, ("disputed_amount",)) == ("disputed_amount",)
 
     def test_purchase_date_is_compared_with_date_of_transaction_time(self):
         """Дата заявки purchase_date_utc сравнивается с датой из transaction_time_utc, обе в UTC."""

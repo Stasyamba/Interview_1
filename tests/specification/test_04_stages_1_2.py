@@ -50,10 +50,12 @@ class TestStage1Validation:
         ("disputed_amount", -5),
         ("disputed_amount", "abc"),
         ("disputed_amount", "100.005"),
+        ("disputed_amount", "100.00999"),
         ("currency", "EURO"),
         ("currency", "E1R"),
     ], ids=["дата-время без времени", "дата-время в чужом формате", "дата не разбирается",
             "сумма 0", "сумма меньше 0", "сумма не число", "в сумме знаков больше, чем у EUR",
+            "лишние знаки в пределах 5 — не шум",
             "валюта из 4 букв", "валюта с цифрой"])
     def test_value_in_wrong_format(self, column, value):
         """значение не в формате колонки → INVALID_INPUT с этим полем"""

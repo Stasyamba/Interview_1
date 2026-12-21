@@ -7,8 +7,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+# Excel хранит числа как float: 0.1 + 0.2 приходит как 0.30000000000000004.
+# Сначала округляем до 5 знаков, потом проверяем точность по валюте.
+NOISE_PLACES = Decimal("0.00001")
 ZERO = Decimal("0.00")
 _DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -103,7 +106,7 @@ def _strptime(value, pattern: re.Pattern, fmt: str) -> datetime:
 # суммы -----------------------------------------------------------------------
 
 def amount(value) -> Decimal:
-    """Число как есть, без округления: точность проверяет fits_currency."""
+    """Число, округлённое до 5 знаков половиной вверх; точность по валюте проверяет finer_than_currency."""
     if isinstance(value, bool):
         raise InvalidValue(value)
     if isinstance(value, (int, float, Decimal)):
@@ -115,7 +118,7 @@ def amount(value) -> Decimal:
             raise InvalidValue(value) from e
     if not d.is_finite():
         raise InvalidValue(value)
-    return d
+    return d.quantize(NOISE_PLACES, rounding=ROUND_HALF_UP)
 
 
 def positive_amount(value) -> Decimal:
